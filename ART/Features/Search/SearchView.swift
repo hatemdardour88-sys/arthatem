@@ -2,13 +2,13 @@ import SwiftData
 import SwiftUI
 
 struct SearchView: View {
-    @Environment(\\.artPalette) private var palette
-    @Environment(\\.modelContext) private var modelContext
+    @Environment(\.artPalette) private var palette
+    @Environment(\.modelContext) private var modelContext
     @ObservedObject var audioEngine: ARTAudioEngine
 
-    @Query(sort: \\TrackEntity.title) private var tracks: [TrackEntity]
-    @Query(sort: \\PlaylistEntity.name) private var playlists: [PlaylistEntity]
-    @Query(sort: \\RadioStationEntity.name) private var stations: [RadioStationEntity]
+    @Query(sort: \TrackEntity.title) private var tracks: [TrackEntity]
+    @Query(sort: \PlaylistEntity.name) private var playlists: [PlaylistEntity]
+    @Query(sort: \RadioStationEntity.name) private var stations: [RadioStationEntity]
 
     @State private var query = ""
     @State private var resultLimit = 80
@@ -76,7 +76,7 @@ struct SearchView: View {
                     ScrollView {
                         LazyVStack(spacing: 14) {
                             if !filteredPlaylists.isEmpty {
-                                RetroWindowPanel(title: "Playlists", badge: "\\(filteredPlaylists.count)") {
+                                RetroWindowPanel(title: "Playlists", badge: "\(filteredPlaylists.count)") {
                                     VStack(spacing: 8) {
                                         ForEach(filteredPlaylists) { playlist in
                                             Button {
@@ -89,7 +89,7 @@ struct SearchView: View {
                                                         .font(ARTFonts.body(14, weight: .semibold))
                                                         .foregroundStyle(palette.primaryText)
                                                     Spacer()
-                                                    Text("\\(playlist.orderedTracks.count) tracks")
+                                                    Text("\(playlist.orderedTracks.count) tracks")
                                                         .font(ARTFonts.mono(11))
                                                         .foregroundStyle(palette.secondaryText)
                                                 }
@@ -101,7 +101,7 @@ struct SearchView: View {
                             }
 
                             if !filteredStations.isEmpty {
-                                RetroWindowPanel(title: "Radio Stations", badge: "\\(filteredStations.count)") {
+                                RetroWindowPanel(title: "Radio Stations", badge: "\(filteredStations.count)") {
                                     VStack(spacing: 8) {
                                         ForEach(filteredStations) { station in
                                             Button {
@@ -149,7 +149,7 @@ struct SearchView: View {
                                     Button {
                                         resultLimit = min(resultLimit + 80, filteredTracks.count)
                                     } label: {
-                                        Text("Load More (\\(resultLimit) of \\(filteredTracks.count))")
+                                        Text("Load More (\(resultLimit) of \(filteredTracks.count))")
                                             .font(ARTFonts.mono(11, weight: .semibold))
                                             .frame(maxWidth: .infinity)
                                             .padding(.vertical, 14)
