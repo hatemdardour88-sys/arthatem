@@ -27,6 +27,130 @@ final class LibraryRepository {
         return try? modelContext.fetch(descriptor).first
     }
 
+    /// Indexes audio files in a user-selected folder without copying the audio into A.R.T.
+    /// A bookmark is stored so the folder can be resolved again after relaunch.
+    func importAudioFolder(at selectedFolderURL: URL) async throws -> [TrackEntity] {
+        let folderAccess = ExternalMusicFolderAccess.shared
+        let folderID = try folderAccess.registerFolder(at: selectedFolderURL)
+        guard let folderURL = folderAccess.rootURL(for: folderID) else {
+            throw NSError(
+                domain: "ARTLibraryImport",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "A.R.T. could not reopen the selected folder. Please select it again."]
+            )
+        }
+
+        let supportedExtensions: Set<String> = [
+            "mp3", "m4a", "wav", "aiff", "aif", "aac", "caf", "flac"
+        ]
+        let resourceKeys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
+        guard let enumerator = FileManager.default.enumerator(
+            at: folderURL,
+            includingPropertiesForKeys: Array(resourceKeys),
+            options: [.skipsHiddenFiles, .skipsPackageDescendants]
+        ) else {
+            throw NSError(
+                domain: "ARTLibraryImport",
+                code: 3,
+                userInfo: [NSLocalizedDescriptionKey: "A.R.T. could not scan the selected folder."]
+            )
+        }
+
+        let rootPath = folderURL.standardizedFileURL.path
+        var candidates: [(url: URL, relativePath: String, fileFormat: String, fileSize: Int64)] = []
+        for case let fileURL as URL in enumerator {
+            let fileFormat = fileURL.pathExtension.lowercased()
+            guard supportedExtensions.contains(fileFormat),
+                  let values = try? fileURL.resourceValues(forKeys: resourceKeys),
+                  values.isRegularFile == true
+            else { continue }
+
+            let standardizedPath = fileURL.standardizedFileURL.path
+            let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+            guard standardizedPath.hasPrefix(rootPrefix) else { continue }
+            let relativePath = String(standardizedPath.dropFirst(rootPrefix.count))
+            guard !relativePath.isEmpty else { continue }
+
+            candidates.append((
+                fileURL,
+                relativePath,
+                fileFormat,
+                Int64(values.fileSize ?? 0)
+            ))
+        }
+
+        guard !candidates.isEmpty else {
+            throw NSError(
+                domain: "ARTLibraryImport",
+                code: 4,
+                userInfo: [NSLocalizedDescriptionKey: "No supported audio files were found in that folder."]
+            )
+        }
+
+        let existingPaths = Set(
+            fetchAllTracks()
+                .filter { $0.sourceKind == .externalFile && $0.externalFolderID == folderID }
+                .map(\.fileRelativePath)
+        )
+        candidates.removeAll { existingPaths.contains($0.relativePath) }
+        guard !candidates.isEmpty else { return [] }
+
+        var imported: [TrackEntity] = []
+        let batchSize = 4
+        for batchStart in stride(from: 0, to: candidates.count, by: batchSize) {
+            let batchEnd = min(batchStart + batchSize, candidates.count)
+            let indices = Array(batchStart..<batchEnd)
+            let metadataResults = await withTaskGroup(of: (Int, AudioMetadata).self) { group in
+                for index in indices {
+                    let candidate = candidates[index]
+                    group.addTask(priority: .utility) {
+                        let metadata = await AudioMetadataExtractor.extract(
+                            from: candidate.url,
+                            fallbackTitle: candidate.url.deletingPathExtension().lastPathComponent
+                        )
+                        return (index, metadata)
+                    }
+                }
+
+                var results: [(Int, AudioMetadata)] = []
+                for await result in group {
+                    results.append(result)
+                }
+                return results.sorted { $0.0 < $1.0 }
+            }
+
+            for (index, metadata) in metadataResults {
+                let candidate = candidates[index]
+                var artworkRelativePath: String?
+                if let artworkData = metadata.artworkData {
+                    artworkRelativePath = try? storage.saveArtworkData(
+                        artworkData,
+                        fileNamePrefix: "folder"
+                    )
+                }
+
+                let track = TrackEntity(
+                    title: metadata.title,
+                    artist: metadata.artist,
+                    album: metadata.album,
+                    genre: metadata.genre,
+                    duration: metadata.duration,
+                    fileRelativePath: candidate.relativePath,
+                    externalFolderID: folderID,
+                    artworkRelativePath: artworkRelativePath,
+                    sourceKind: .externalFile,
+                    fileFormat: candidate.fileFormat,
+                    fileSizeBytes: candidate.fileSize
+                )
+                modelContext.insert(track)
+                imported.append(track)
+            }
+        }
+
+        try modelContext.save()
+        return imported
+    }
+
     func importAudioFiles(urls: [URL]) async throws -> [TrackEntity] {
         var imported: [TrackEntity] = []
         for url in urls {
@@ -109,7 +233,10 @@ final class LibraryRepository {
     }
 
     func deleteTrack(_ track: TrackEntity) {
-        storage.deleteFile(atRelativePath: track.fileRelativePath)
+        // Tracks in user-selected folders are references, not app-owned files.
+        if track.sourceKind != .externalFile {
+            storage.deleteFile(atRelativePath: track.fileRelativePath)
+        }
         storage.deleteFile(atRelativePath: track.artworkRelativePath)
         modelContext.delete(track)
         try? modelContext.save()
