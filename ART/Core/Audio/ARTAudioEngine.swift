@@ -419,7 +419,33 @@ final class ARTAudioEngine: ObservableObject {
             let gen = playbackGeneration
             playerNode.stop()
 
-            let file = try AVAudioFile(forReading: url)
+            // Open the selected source inside a coordinated read. This matters for
+            // folders supplied by iCloud Drive or another Files File Provider.
+            let coordinator = NSFileCoordinator(filePresenter: nil)
+            var coordinationError: NSError?
+            var openError: Error?
+            var openedFile: AVAudioFile?
+            coordinator.coordinate(
+                readingItemAt: url,
+                options: [.withoutChanges],
+                error: &coordinationError
+            ) { coordinatedURL in
+                do {
+                    openedFile = try AVAudioFile(forReading: coordinatedURL)
+                } catch {
+                    openError = error
+                }
+            }
+
+            if let coordinationError { throw coordinationError }
+            if let openError { throw openError }
+            guard let file = openedFile else {
+                throw NSError(
+                    domain: "ARTPlayback",
+                    code: 2,
+                    userInfo: [NSLocalizedDescriptionKey: "A.R.T. could not open the selected audio file."]
+                )
+            }
             currentAudioFile = file
 
             let sampleRate = file.processingFormat.sampleRate
