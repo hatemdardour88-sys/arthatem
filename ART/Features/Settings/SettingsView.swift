@@ -15,8 +15,6 @@ struct SettingsView: View {
     @AppStorage("art.visualizer.style") private var visualizerStyleRaw: String = VisualizerStyle.retroBars.rawValue
     @AppStorage("art.playback.quality") private var audioQuality: String = "Original / Lossless"
 
-    @State private var youtubeAPIKey: String = YouTubeDataAPIClient.resolvedAPIKey()
-    @State private var apiKeySavedNotice = false
     @State private var showStatsSheet = false
     @State private var showDownloadsSheet = false
     @State private var showLicenseSheet = false
@@ -129,31 +127,6 @@ struct SettingsView: View {
                             }
                         }
 
-                        // YouTube Data API Configuration
-                        RetroWindowPanel(title: "Integrations (Optional)") {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("YouTube Data API v3 Key")
-                                    .font(ARTFonts.mono(11, weight: .bold))
-                                    .foregroundStyle(palette.secondaryText)
-                                SecureField("Paste API key (stored in Keychain)...", text: $youtubeAPIKey)
-                                    .textFieldStyle(.roundedBorder)
-
-                                HStack {
-                                    Button("Save Key") {
-                                        YouTubeDataAPIClient.saveAPIKey(youtubeAPIKey)
-                                        apiKeySavedNotice = true
-                                    }
-                                    .buttonStyle(RetroButtonStyle(prominent: true))
-
-                                    if apiKeySavedNotice {
-                                        Text("Saved to Keychain")
-                                            .font(ARTFonts.mono(11))
-                                            .foregroundStyle(palette.successWarm)
-                                    }
-                                }
-                            }
-                        }
-
                         // Privacy & Statistics
                         RetroWindowPanel(title: "Privacy & Data Controls") {
                             VStack(alignment: .leading, spacing: 10) {
@@ -238,9 +211,8 @@ struct SettingsView: View {
                     Original Code & Assets:
                     - All Swift source code, cassette illustrations, cover designer templates, and light/dark A.R.T. app icons are original open-source works.
 
-                    Optional Third-Party Integrations:
-                    - YouTube Data API v3 (discovery metadata only; requires user API key).
-                    - Optional pluggable Swift packages (YouTubeKit / FFmpegKit) are documented separately under THIRD_PARTY_LICENSES.md and are not bundled into the core unsigned build.
+                    Optional Third-Party Packages:
+                    - Optional pluggable Swift packages are documented separately under THIRD_PARTY_LICENSES.md and are not bundled into the core unsigned build.
                     """
                 )
             }
@@ -250,8 +222,9 @@ struct SettingsView: View {
                     bodyText: """
                     A.R.T. is designed with local-first privacy:
                     - Zero analytics SDKs, zero tracking, zero user accounts.
-                    - Imported audio, playlists, custom cover artwork, and listening statistics stay exclusively inside your device's private app container.
-                    - YouTube Data API requests are only sent when you actively perform a YouTube Music Discovery search with an optional API key you configure.
+                    - Music selected through Files stays in its original folder. A.R.T. stores a bookmark and reads audio in place instead of copying it.
+                    - Playlists, metadata, custom cover artwork, downloads, and listening statistics are stored inside A.R.T.'s app container.
+                    - Folder permissions can be revoked from iOS privacy settings at any time.
                     """
                 )
             }
