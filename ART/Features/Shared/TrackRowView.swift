@@ -1,15 +1,21 @@
+import ImageIO
 import SwiftUI
 
 struct TrackArtworkThumbnail: View {
-    @Environment(\\.artPalette) private var palette
+    @Environment(\.artPalette) private var palette
     let artworkURL: URL?
     var size: CGFloat = 46
 
     @State private var loadedImage: UIImage?
 
-    // Keep decoded artwork in memory so scrolling back to a row does not decode it again.
+    // Bound decoded thumbnails so large libraries cannot grow the cache without limit.
     @MainActor
-    private static let imageCache = NSCache<NSURL, UIImage>()
+    private static let imageCache: NSCache<NSURL, UIImage> = {
+        let cache = NSCache<NSURL, UIImage>()
+        cache.countLimit = 256
+        cache.totalCostLimit = 32 * 1024 * 1024
+        return cache
+    }()
 
     var body: some View {
         Group {
@@ -32,18 +38,34 @@ struct TrackArtworkThumbnail: View {
         .task(id: artworkURL) {
             loadedImage = nil
             guard let artworkURL else { return }
+
             let key = artworkURL as NSURL
             if let cached = Self.imageCache.object(forKey: key) {
                 loadedImage = cached
                 return
             }
 
-            // File reads happen away from the main actor; never block scrolling on disk I/O.
-            let data = await Task.detached(priority: .utility) {
-                try? Data(contentsOf: artworkURL)
+            // Read and downsample off the main actor. A 160px thumbnail is ample
+            // for the 46pt library artwork and avoids retaining full-size covers.
+            let image = await Task.detached(priority: .utility) { () -> UIImage? in
+                guard let source = CGImageSourceCreateWithURL(artworkURL as CFURL, nil) else {
+                    return nil
+                }
+                let options: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 160
+                ]
+                guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+                    return nil
+                }
+                return UIImage(cgImage: thumbnail)
             }.value
-            guard !Task.isCancelled, let data, let image = UIImage(data: data) else { return }
-            Self.imageCache.setObject(image, forKey: key)
+
+            guard !Task.isCancelled, let image else { return }
+            Self.imageCache.setObject(image, forKey: key, cost: image.cgImage.map {
+                $0.bytesPerRow * $0.height
+            } ?? 0)
             loadedImage = image
         }
     }
