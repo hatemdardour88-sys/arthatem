@@ -279,9 +279,9 @@ final class ExternalMusicFolderAccess {
             registry[folderURL.path] = folderID.uuidString
             defaults.set(registry, forKey: registryKey)
 
-            if activeFolders[folderID] != nil {
-                folderURL.stopAccessingSecurityScopedResource()
-                return folderID
+            if let previous = activeFolders.removeValue(forKey: folderID),
+               previous.didStartAccessing {
+                previous.url.stopAccessingSecurityScopedResource()
             }
             activeFolders[folderID] = (folderURL, true)
             return folderID
