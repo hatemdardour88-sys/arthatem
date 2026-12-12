@@ -28,7 +28,9 @@ struct LibraryView: View {
     @State private var showDownloadsSheet = false
     @State private var showRadioSheet = false
     @State private var playlistTargetTrack: TrackEntity?
-    @State private var importError: String?\n    @State private var importSummary: String?\n    @State private var isImportingFolder = false
+    @State private var importError: String?
+    @State private var importSummary: String?
+    @State private var isImportingFolder = false
     @State private var visibleTrackLimit = 80
 
     private var visibleDisplayedTracks: [TrackEntity] {
