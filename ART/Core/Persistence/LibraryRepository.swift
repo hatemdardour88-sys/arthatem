@@ -44,39 +44,59 @@ final class LibraryRepository {
             "mp3", "m4a", "wav", "aiff", "aif", "aac", "caf", "flac"
         ]
         let resourceKeys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
-        guard let enumerator = FileManager.default.enumerator(
-            at: folderURL,
-            includingPropertiesForKeys: Array(resourceKeys),
-            options: [.skipsHiddenFiles, .skipsPackageDescendants]
-        ) else {
+        var candidates: [(url: URL, relativePath: String, fileFormat: String, fileSize: Int64)] = []
+        var enumerationFailed = false
+        var coordinationError: NSError?
+
+        // Coordinate directory enumeration because Files may expose the folder through
+        // an iCloud or third-party File Provider rather than a plain local path.
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        coordinator.coordinate(
+            readingItemAt: folderURL,
+            options: [.withoutChanges],
+            error: &coordinationError
+        ) { coordinatedFolderURL in
+            guard let enumerator = FileManager.default.enumerator(
+                at: coordinatedFolderURL,
+                includingPropertiesForKeys: Array(resourceKeys),
+                options: [.skipsHiddenFiles, .skipsPackageDescendants]
+            ) else {
+                enumerationFailed = true
+                return
+            }
+
+            let rootPath = coordinatedFolderURL.standardizedFileURL.path
+            let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+            for case let fileURL as URL in enumerator {
+                let fileFormat = fileURL.pathExtension.lowercased()
+                guard supportedExtensions.contains(fileFormat),
+                      let values = try? fileURL.resourceValues(forKeys: resourceKeys),
+                      values.isRegularFile == true
+                else { continue }
+
+                let standardizedPath = fileURL.standardizedFileURL.path
+                guard standardizedPath.hasPrefix(rootPrefix) else { continue }
+                let relativePath = String(standardizedPath.dropFirst(rootPrefix.count))
+                guard !relativePath.isEmpty else { continue }
+
+                candidates.append((
+                    fileURL,
+                    relativePath,
+                    fileFormat,
+                    Int64(values.fileSize ?? 0)
+                ))
+            }
+        }
+
+        if let coordinationError {
+            throw coordinationError
+        }
+        if enumerationFailed {
             throw NSError(
                 domain: "ARTLibraryImport",
                 code: 3,
                 userInfo: [NSLocalizedDescriptionKey: "A.R.T. could not scan the selected folder."]
             )
-        }
-
-        let rootPath = folderURL.standardizedFileURL.path
-        var candidates: [(url: URL, relativePath: String, fileFormat: String, fileSize: Int64)] = []
-        for case let fileURL as URL in enumerator {
-            let fileFormat = fileURL.pathExtension.lowercased()
-            guard supportedExtensions.contains(fileFormat),
-                  let values = try? fileURL.resourceValues(forKeys: resourceKeys),
-                  values.isRegularFile == true
-            else { continue }
-
-            let standardizedPath = fileURL.standardizedFileURL.path
-            let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
-            guard standardizedPath.hasPrefix(rootPrefix) else { continue }
-            let relativePath = String(standardizedPath.dropFirst(rootPrefix.count))
-            guard !relativePath.isEmpty else { continue }
-
-            candidates.append((
-                fileURL,
-                relativePath,
-                fileFormat,
-                Int64(values.fileSize ?? 0)
-            ))
         }
 
         guard !candidates.isEmpty else {
