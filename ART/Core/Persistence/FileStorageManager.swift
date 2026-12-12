@@ -120,7 +120,7 @@ final class FileStorageManager: @unchecked Sendable {
     /// Re-encodes older, oversized embedded covers in place. It only replaces a file
     /// when the optimized JPEG is smaller, so an unsuccessful conversion is harmless.
     @discardableResult
-    func optimizeExistingArtwork(maxPixelSize: Int = 640, minimumFileSize: Int = 180_000) -> Int {
+    func optimizeExistingArtwork(maxPixelSize: Int = 640, minimumFileSize: Int = 180_000, maxFiles: Int = 80) -> Int {
         let artworkDirectory = directoryURL(for: .artwork)
         guard let files = fileManager.enumerator(
             at: artworkDirectory,
@@ -130,6 +130,7 @@ final class FileStorageManager: @unchecked Sendable {
 
         var optimizedCount = 0
         for case let url as URL in files {
+            if optimizedCount >= maxFiles { break }
             guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
                   values.isRegularFile == true,
                   (values.fileSize ?? 0) >= minimumFileSize,
