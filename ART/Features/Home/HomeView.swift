@@ -14,44 +14,54 @@ struct HomeView: View {
     @State private var showImporter = false
     @State private var showRadioSheet = false
     @State private var showStatsSheet = false
+    @State private var importError: String?
+    @State private var isImportingFolder = false
 
-    private var recentlyPlayedTracks: [TrackEntity] {
-        allTracks
-            .filter { $0.lastPlayedAt != nil }
-            .sorted { ($0.lastPlayedAt ?? .distantPast) > ($1.lastPlayedAt ?? .distantPast) }
-            .prefix(8)
-            .map { $0 }
-    }
+    @State private var cachedRecentlyPlayedTracks: [TrackEntity] = []
+    @State private var cachedRecentlyAddedTracks: [TrackEntity] = []
+    @State private var cachedRecentlyImportedTracks: [TrackEntity] = []
+    @State private var cachedFavoriteTracks: [TrackEntity] = []
+    @State private var cachedRecommendedTracks: [TrackEntity] = []
+    @State private var cachedRecentPlaylists: [PlaylistEntity] = []
 
-    private var recentlyAddedTracks: [TrackEntity] {
-        Array(allTracks.prefix(8))
-    }
+    private var recentlyPlayedTracks: [TrackEntity] { cachedRecentlyPlayedTracks }
+    private var recentlyAddedTracks: [TrackEntity] { cachedRecentlyAddedTracks }
+    private var recentlyImportedTracks: [TrackEntity] { cachedRecentlyImportedTracks }
+    private var favoriteTracks: [TrackEntity] { cachedFavoriteTracks }
+    private var recentPlaylists: [PlaylistEntity] { cachedRecentPlaylists }
+    private var recommendedTracks: [TrackEntity] { cachedRecommendedTracks }
 
-    private var recentlyImportedTracks: [TrackEntity] {
-        Array(allTracks.filter { $0.sourceKind == .importedFile }.prefix(8))
-    }
+    private func rebuildHomeCaches() {
+        cachedRecentlyPlayedTracks = Array(
+            allTracks
+                .filter { $0.lastPlayedAt != nil }
+                .sorted { ($0.lastPlayedAt ?? .distantPast) > ($1.lastPlayedAt ?? .distantPast) }
+                .prefix(8)
+        )
+        cachedRecentlyAddedTracks = Array(allTracks.prefix(8))
+        cachedRecentlyImportedTracks = Array(
+            allTracks
+                .filter { $0.sourceKind == .importedFile || $0.sourceKind == .externalFile }
+                .prefix(8)
+        )
+        cachedFavoriteTracks = Array(allTracks.filter(\\.isFavorite).prefix(8))
 
-    private var favoriteTracks: [TrackEntity] {
-        Array(allTracks.filter(\.isFavorite).prefix(8))
-    }
-
-    private var recentPlaylists: [PlaylistEntity] {
-        allPlaylists
-            .sorted { ($0.lastPlayedAt ?? $0.updatedAt) > ($1.lastPlayedAt ?? $1.updatedAt) }
-            .prefix(6)
-            .map { $0 }
-    }
-
-    /// Local smart recommendations prioritizing favorite artists/genres and high-affinity tracks.
-    private var recommendedTracks: [TrackEntity] {
-        let favGenres = Set(allTracks.filter(\.isFavorite).map(\.genre))
-        let sorted = allTracks.filter(\.isFileAvailable).sorted { lhs, rhs in
-            let lhsScore = (favGenres.contains(lhs.genre) ? 2 : 0) + (lhs.isFavorite ? 1 : 0)
-            let rhsScore = (favGenres.contains(rhs.genre) ? 2 : 0) + (rhs.isFavorite ? 1 : 0)
-            if lhsScore != rhsScore { return lhsScore > rhsScore }
-            return lhs.playCount < rhs.playCount
-        }
-        return Array(sorted.prefix(6))
+        let favoriteGenres = Set(allTracks.filter(\\.isFavorite).map(\\.genre))
+        cachedRecommendedTracks = Array(
+            allTracks
+                .sorted { lhs, rhs in
+                    let lhsScore = (favoriteGenres.contains(lhs.genre) ? 2 : 0) + (lhs.isFavorite ? 1 : 0)
+                    let rhsScore = (favoriteGenres.contains(rhs.genre) ? 2 : 0) + (rhs.isFavorite ? 1 : 0)
+                    if lhsScore != rhsScore { return lhsScore > rhsScore }
+                    return lhs.playCount < rhs.playCount
+                }
+                .prefix(6)
+        )
+        cachedRecentPlaylists = Array(
+            allPlaylists
+                .sorted { ($0.lastPlayedAt ?? $0.updatedAt) > ($1.lastPlayedAt ?? $1.updatedAt) }
+                .prefix(6)
+        )
     }
 
     var body: some View {
@@ -120,12 +130,25 @@ struct HomeView: View {
                             }
                         }
 
+                        if let importError {
+                            RetroWindowPanel(title: "Folder Access Error") {
+                                Text(importError)
+                                    .font(ARTFonts.mono(11))
+                                    .foregroundStyle(palette.errorTerracotta)
+                            }
+                        }
+
+                        if isImportingFolder {
+                            ProgressView("Indexing music folder…")
+                                .font(ARTFonts.body(12))
+                        }
+
                         if allTracks.isEmpty {
                             RetroEmptyStateView(
                                 systemImage: "opticaldisc",
                                 title: "Your Tape Shelf Is Empty",
-                                message: "Import MP3, M4A, WAV, or FLAC files from the Files app to start listening offline.",
-                                buttonTitle: "Import Audio Files"
+                                message: "Choose a music folder in Files. A.R.T. indexes supported audio files without copying them into app storage.",
+                                buttonTitle: "Choose Music Folder"
                             ) {
                                 showImporter = true
                             }
@@ -237,10 +260,30 @@ struct HomeView: View {
             }
             .navigationTitle("A.R.T.")
             .navigationBarTitleDisplayMode(.inline)
-            .artAudioFileImporter(isPresented: $showImporter) { urls in
+            .onAppear {
+                rebuildHomeCaches()
+            }
+            .onChange(of: allTracks.count) { _, _ in
+                rebuildHomeCaches()
+            }
+            .onChange(of: allPlaylists.count) { _, _ in
+                rebuildHomeCaches()
+            }
+            .onChange(of: audioEngine.currentItem?.id) { _, _ in
+                rebuildHomeCaches()
+            }
+            .artAudioFolderImporter(isPresented: $showImporter) { folderURL in
                 Task {
-                    let repo = LibraryRepository(modelContext: modelContext)
-                    _ = try? await repo.importAudioFiles(urls: urls)
+                    isImportingFolder = true
+                    importError = nil
+                    defer { isImportingFolder = false }
+                    do {
+                        let repo = LibraryRepository(modelContext: modelContext)
+                        _ = try await repo.importAudioFolder(at: folderURL)
+                        rebuildHomeCaches()
+                    } catch {
+                        importError = error.localizedDescription
+                    }
                 }
             }
             .sheet(isPresented: $showRadioSheet) {
