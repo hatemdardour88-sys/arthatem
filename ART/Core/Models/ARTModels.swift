@@ -6,12 +6,14 @@ import SwiftData
 enum TrackSourceKind: String, Codable, CaseIterable, Sendable {
     case importedFile = "imported"
     case downloadedAudio = "downloaded"
+    case externalFile = "externalFolder"
     case bundledSample = "sample"
 
     var displayLabel: String {
         switch self {
         case .importedFile: return "Imported"
         case .downloadedAudio: return "Downloaded"
+        case .externalFile: return "Folder"
         case .bundledSample: return "Local"
         }
     }
@@ -84,6 +86,8 @@ final class TrackEntity {
     var duration: Double
     /// Stored relative to App Documents directory so container UUID changes never break file links.
     var fileRelativePath: String
+    /// Identifier for the security-scoped folder bookmark used by externally stored tracks.
+    var externalFolderID: UUID?
     var artworkRelativePath: String?
     var sourceKindRaw: String
     var fileFormat: String
@@ -104,6 +108,7 @@ final class TrackEntity {
         genre: String = "Unknown",
         duration: Double = 0,
         fileRelativePath: String,
+        externalFolderID: UUID? = nil,
         artworkRelativePath: String? = nil,
         sourceKind: TrackSourceKind = .importedFile,
         fileFormat: String = "mp3",
@@ -120,6 +125,7 @@ final class TrackEntity {
         self.genre = genre
         self.duration = duration
         self.fileRelativePath = fileRelativePath
+        self.externalFolderID = externalFolderID
         self.artworkRelativePath = artworkRelativePath
         self.sourceKindRaw = sourceKind.rawValue
         self.fileFormat = fileFormat
@@ -136,7 +142,13 @@ final class TrackEntity {
     }
 
     var fileURL: URL? {
-        FileStorageManager.shared.resolveDocumentsURL(relativePath: fileRelativePath)
+        if sourceKind == .externalFile, let externalFolderID {
+            return ExternalMusicFolderAccess.shared.fileURL(
+                folderID: externalFolderID,
+                relativePath: fileRelativePath
+            )
+        }
+        return FileStorageManager.shared.resolveDocumentsURL(relativePath: fileRelativePath)
     }
 
     var isFileAvailable: Bool {

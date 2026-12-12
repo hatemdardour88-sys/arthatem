@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 
 struct TrackArtworkThumbnail: View {
@@ -5,18 +6,27 @@ struct TrackArtworkThumbnail: View {
     let artworkURL: URL?
     var size: CGFloat = 46
 
+    @State private var loadedImage: UIImage?
+
+    // Bound decoded thumbnails so large libraries cannot grow the cache without limit.
+    @MainActor
+    private static let imageCache: NSCache<NSURL, UIImage> = {
+        let cache = NSCache<NSURL, UIImage>()
+        cache.countLimit = 256
+        cache.totalCostLimit = 32 * 1024 * 1024
+        return cache
+    }()
+
     var body: some View {
         Group {
-            if let artworkURL,
-               let data = try? Data(contentsOf: artworkURL),
-               let uiImage = UIImage(data: data) {
-                Image(uiImage: uiImage)
+            if let loadedImage {
+                Image(uiImage: loadedImage)
                     .resizable()
                     .scaledToFill()
             } else {
                 ZStack {
                     palette.panelSurface
-                    Image(systemName: "cassette")
+                    Image(systemName: "music.note.list")
                         .font(.system(size: size * 0.42))
                         .foregroundStyle(palette.caramelAccent)
                 }
@@ -25,6 +35,39 @@ struct TrackArtworkThumbnail: View {
         .frame(width: size, height: size)
         .clipped()
         .overlay(Rectangle().stroke(palette.espressoBorder, lineWidth: 1.2))
+        .task(id: artworkURL) {
+            loadedImage = nil
+            guard let artworkURL else { return }
+
+            let key = artworkURL as NSURL
+            if let cached = Self.imageCache.object(forKey: key) {
+                loadedImage = cached
+                return
+            }
+
+            // Read and downsample off the main actor. A 160px thumbnail is ample
+            // for the 46pt library artwork and avoids retaining full-size covers.
+            let image = await Task.detached(priority: .utility) { () -> UIImage? in
+                guard let source = CGImageSourceCreateWithURL(artworkURL as CFURL, nil) else {
+                    return nil
+                }
+                let options: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 160
+                ]
+                guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+                    return nil
+                }
+                return UIImage(cgImage: thumbnail)
+            }.value
+
+            guard !Task.isCancelled, let image else { return }
+            Self.imageCache.setObject(image, forKey: key, cost: image.cgImage.map {
+                $0.bytesPerRow * $0.height
+            } ?? 0)
+            loadedImage = image
+        }
     }
 }
 
@@ -40,8 +83,6 @@ struct TrackRowView: View {
     var onDelete: (() -> Void)? = nil
 
     var body: some View {
-        let available = track.isFileAvailable
-
         HStack(spacing: 12) {
             TrackArtworkThumbnail(artworkURL: track.artworkURL, size: 46)
 
@@ -52,9 +93,6 @@ struct TrackRowView: View {
                         .foregroundStyle(isCurrent ? palette.caramelAccent : palette.primaryText)
                         .lineLimit(1)
 
-                    if !available {
-                        RetroBadge(text: "Unavailable")
-                    }
                 }
 
                 HStack(spacing: 6) {
@@ -89,22 +127,19 @@ struct TrackRowView: View {
             Rectangle()
                 .stroke(isCurrent ? palette.caramelAccent : palette.subtleDivider, lineWidth: 1)
         )
-        .opacity(available ? 1.0 : 0.65)
         .contentShape(Rectangle())
         .onTapGesture {
-            if available {
-                onPlay()
-            }
+            // Playback validates the file when requested; never synchronously stat
+            // every library item while SwiftUI is rendering rows.
+            onPlay()
         }
         .contextMenu {
-            if available {
-                Button("Play Now", systemImage: "play.fill", action: onPlay)
-                if let onPlayNext {
-                    Button("Play Next", systemImage: "text.insert", action: onPlayNext)
-                }
-                if let onAddToQueue {
-                    Button("Add to Queue", systemImage: "text.append", action: onAddToQueue)
-                }
+            Button("Play Now", systemImage: "play.fill", action: onPlay)
+            if let onPlayNext {
+                Button("Play Next", systemImage: "text.insert", action: onPlayNext)
+            }
+            if let onAddToQueue {
+                Button("Add to Queue", systemImage: "text.append", action: onAddToQueue)
             }
             Button(track.isFavorite ? "Unfavorite" : "Favorite", systemImage: track.isFavorite ? "heart.slash" : "heart", action: onToggleFavorite)
             if let onAddToPlaylist {

@@ -29,7 +29,7 @@ struct MainTabView: View {
 
                 PlaylistsView(audioEngine: audioEngine)
                     .tabItem {
-                        Label("Playlists", systemImage: "cassette")
+                        Label("Playlists", systemImage: "music.note.list")
                     }
                     .tag(ARTTab.playlists)
 

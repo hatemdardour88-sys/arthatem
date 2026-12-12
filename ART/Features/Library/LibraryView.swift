@@ -29,34 +29,71 @@ struct LibraryView: View {
     @State private var showRadioSheet = false
     @State private var playlistTargetTrack: TrackEntity?
     @State private var importError: String?
+    @State private var importSummary: String?
+    @State private var isImportingFolder = false
+    @State private var visibleTrackLimit = 80
+
+    // Derived library collections are rebuilt only when the underlying library changes,
+    // not for every playback-time or visualizer publication.
+    @State private var cachedTracks: [TrackEntity] = []
+    @State private var cachedDownloadedTracks: [TrackEntity] = []
+    @State private var cachedImportedTracks: [TrackEntity] = []
+    @State private var cachedRecentTracks: [TrackEntity] = []
+    @State private var cachedFavoriteTracks: [TrackEntity] = []
+    @State private var cachedAlbumGroups: [(name: String, tracks: [TrackEntity])] = []
+    @State private var cachedArtistGroups: [(name: String, tracks: [TrackEntity])] = []
+
+    private var visibleDisplayedTracks: [TrackEntity] {
+        Array(displayedTracks.prefix(visibleTrackLimit))
+    }
 
     private var displayedTracks: [TrackEntity] {
         switch selectedSegment {
         case .allSongs:
-            return tracks
+            return cachedTracks
         case .downloaded:
-            return tracks.filter { $0.sourceKind == .downloadedAudio }
+            return cachedDownloadedTracks
         case .imported:
-            return tracks.filter { $0.sourceKind == .importedFile }
+            return cachedImportedTracks
         case .recentlyPlayed:
-            return tracks
-                .filter { $0.lastPlayedAt != nil }
-                .sorted { ($0.lastPlayedAt ?? .distantPast) > ($1.lastPlayedAt ?? .distantPast) }
+            return cachedRecentTracks
         case .favorites:
-            return tracks.filter(\.isFavorite)
+            return cachedFavoriteTracks
         case .albums, .artists, .radioFavorites:
             return []
         }
     }
 
     private var groupedAlbums: [(name: String, tracks: [TrackEntity])] {
-        let grouped = Dictionary(grouping: tracks, by: \.album)
-        return grouped.keys.sorted().map { ($0, grouped[$0] ?? []) }
+        cachedAlbumGroups
     }
 
     private var groupedArtists: [(name: String, tracks: [TrackEntity])] {
-        let grouped = Dictionary(grouping: tracks, by: \.artist)
-        return grouped.keys.sorted().map { ($0, grouped[$0] ?? []) }
+        cachedArtistGroups
+    }
+
+    private func rebuildLibraryCaches() {
+        cachedTracks = tracks
+        cachedDownloadedTracks = tracks.filter { $0.sourceKind == .downloadedAudio }
+        cachedImportedTracks = tracks.filter {
+            $0.sourceKind == .importedFile || $0.sourceKind == .externalFile
+        }
+        cachedRecentTracks = tracks
+            .filter { $0.lastPlayedAt != nil }
+            .sorted { ($0.lastPlayedAt ?? .distantPast) > ($1.lastPlayedAt ?? .distantPast) }
+        cachedFavoriteTracks = tracks.filter(\.isFavorite)
+
+        let albums = Dictionary(grouping: tracks, by: \.album)
+        cachedAlbumGroups = albums.keys.sorted().map { ($0, albums[$0] ?? []) }
+
+        let artists = Dictionary(grouping: tracks, by: \.artist)
+        cachedArtistGroups = artists.keys.sorted().map { ($0, artists[$0] ?? []) }
+    }
+
+    private func rebuildRecentTrackCache() {
+        cachedRecentTracks = tracks
+            .filter { $0.lastPlayedAt != nil }
+            .sorted { ($0.lastPlayedAt ?? .distantPast) > ($1.lastPlayedAt ?? .distantPast) }
     }
 
     private var favoriteStations: [RadioStationEntity] {
@@ -85,8 +122,14 @@ struct LibraryView: View {
                     }
                     .padding(.top, 8)
 
+                    if isImportingFolder {
+                        ProgressView("Indexing music folder…")
+                            .font(ARTFonts.body(12))
+                            .padding(.horizontal)
+                    }
+
                     if let importError {
-                        RetroWindowPanel(title: "Import Error") {
+                        RetroWindowPanel(title: "Folder Access Error") {
                             Text(importError)
                                 .font(ARTFonts.mono(11))
                                 .foregroundStyle(palette.errorTerracotta)
@@ -94,8 +137,17 @@ struct LibraryView: View {
                         .padding(.horizontal)
                     }
 
+                    if let importSummary {
+                        RetroWindowPanel(title: "Library Updated") {
+                            Text(importSummary)
+                                .font(ARTFonts.mono(11))
+                                .foregroundStyle(palette.secondaryText)
+                        }
+                        .padding(.horizontal)
+                    }
+
                     ScrollView {
-                        VStack(spacing: 10) {
+                        LazyVStack(spacing: 10) {
                             switch selectedSegment {
                             case .albums:
                                 if groupedAlbums.isEmpty {
@@ -103,7 +155,7 @@ struct LibraryView: View {
                                 } else {
                                     ForEach(groupedAlbums, id: \.name) { album in
                                         RetroWindowPanel(title: album.name, badge: "\(album.tracks.count) tracks") {
-                                            VStack(spacing: 8) {
+                                            LazyVStack(spacing: 8) {
                                                 ForEach(album.tracks) { track in
                                                     row(for: track, contextList: album.tracks)
                                                 }
@@ -117,7 +169,7 @@ struct LibraryView: View {
                                 } else {
                                     ForEach(groupedArtists, id: \.name) { artist in
                                         RetroWindowPanel(title: artist.name, badge: "\(artist.tracks.count) tracks") {
-                                            VStack(spacing: 8) {
+                                            LazyVStack(spacing: 8) {
                                                 ForEach(artist.tracks) { track in
                                                     row(for: track, contextList: artist.tracks)
                                                 }
@@ -165,16 +217,47 @@ struct LibraryView: View {
                                 if displayedTracks.isEmpty {
                                     emptyLibraryView
                                 } else {
-                                    ForEach(displayedTracks) { track in
+                                    ForEach(visibleDisplayedTracks) { track in
                                         row(for: track, contextList: displayedTracks)
                                     }
                                 }
+                            }
+
+                            if selectedSegment != .albums && selectedSegment != .artists && selectedSegment != .radioFavorites && visibleTrackLimit < displayedTracks.count {
+                                Button {
+                                    visibleTrackLimit = min(visibleTrackLimit + 80, displayedTracks.count)
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Text("Load More Tracks")
+                                        Text("(\(visibleTrackLimit) of \(displayedTracks.count))")
+                                            .foregroundStyle(palette.secondaryText)
+                                    }
+                                    .font(ARTFonts.mono(11, weight: .semibold))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 14)
+                                    .background(palette.panelSurface)
+                                    .overlay(Rectangle().stroke(palette.espressoBorder, lineWidth: 1))
+                                }
+                                .buttonStyle(.plain)
                             }
                         }
                         .padding(.horizontal)
                         .padding(.bottom, 84)
                     }
                 }
+            }
+            .onAppear {
+                rebuildLibraryCaches()
+            }
+            .onChange(of: tracks.count) { _, _ in
+                rebuildLibraryCaches()
+                visibleTrackLimit = 80
+            }
+            .onChange(of: audioEngine.currentItem?.id) { _, _ in
+                rebuildRecentTrackCache()
+            }
+            .onChange(of: selectedSegment) { _, _ in
+                visibleTrackLimit = 80
             }
             .navigationTitle("Library")
             .navigationBarTitleDisplayMode(.inline)
@@ -188,18 +271,27 @@ struct LibraryView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
+                        importError = nil
+                        importSummary = nil
                         showImporter = true
                     } label: {
-                        Label("Import", systemImage: "folder.badge.plus")
+                        Label("Music Folder", systemImage: "folder.badge.plus")
                     }
+                    .disabled(isImportingFolder)
                 }
             }
-            .artAudioFileImporter(isPresented: $showImporter) { urls in
+            .artAudioFolderImporter(isPresented: $showImporter) { folderURL in
                 Task {
+                    isImportingFolder = true
+                    importError = nil
+                    importSummary = nil
+                    defer { isImportingFolder = false }
                     do {
-                        importError = nil
                         let repo = LibraryRepository(modelContext: modelContext)
-                        _ = try await repo.importAudioFiles(urls: urls)
+                        let imported = try await repo.importAudioFolder(at: folderURL)
+                        importSummary = imported.isEmpty
+                            ? "This folder is already indexed. Your original files remain untouched."
+                            : "\(imported.count) tracks indexed. Audio remains in its original folder."
                     } catch {
                         importError = error.localizedDescription
                     }
@@ -221,8 +313,8 @@ struct LibraryView: View {
         RetroEmptyStateView(
             systemImage: "music.note.house",
             title: "No Audio Tracks",
-            message: "Use the Import button to pick MP3, M4A, WAV, or FLAC files from the iOS Files app.",
-            buttonTitle: "Import from Files"
+            message: "Choose a music folder in Files. A.R.T. indexes supported audio files without copying them into app storage.",
+            buttonTitle: "Choose Music Folder"
         ) {
             showImporter = true
         }
@@ -234,7 +326,10 @@ struct LibraryView: View {
             track: track,
             isCurrent: audioEngine.currentItem?.id == track.id,
             onPlay: { audioEngine.playTrack(track, in: contextList) },
-            onToggleFavorite: { LibraryRepository(modelContext: modelContext).toggleFavorite(track: track) },
+            onToggleFavorite: {
+                LibraryRepository(modelContext: modelContext).toggleFavorite(track: track)
+                cachedFavoriteTracks = tracks.filter(\.isFavorite)
+            },
             onPlayNext: { audioEngine.enqueueNext(track) },
             onAddToQueue: { audioEngine.appendToQueue(track) },
             onAddToPlaylist: { playlistTargetTrack = track },

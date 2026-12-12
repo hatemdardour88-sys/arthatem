@@ -419,7 +419,33 @@ final class ARTAudioEngine: ObservableObject {
             let gen = playbackGeneration
             playerNode.stop()
 
-            let file = try AVAudioFile(forReading: url)
+            // Open the selected source inside a coordinated read. This matters for
+            // folders supplied by iCloud Drive or another Files File Provider.
+            let coordinator = NSFileCoordinator(filePresenter: nil)
+            var coordinationError: NSError?
+            var openError: Error?
+            var openedFile: AVAudioFile?
+            coordinator.coordinate(
+                readingItemAt: url,
+                options: [.withoutChanges],
+                error: &coordinationError
+            ) { coordinatedURL in
+                do {
+                    openedFile = try AVAudioFile(forReading: coordinatedURL)
+                } catch {
+                    openError = error
+                }
+            }
+
+            if let coordinationError { throw coordinationError }
+            if let openError { throw openError }
+            guard let file = openedFile else {
+                throw NSError(
+                    domain: "ARTPlayback",
+                    code: 2,
+                    userInfo: [NSLocalizedDescriptionKey: "A.R.T. could not open the selected audio file."]
+                )
+            }
             currentAudioFile = file
 
             let sampleRate = file.processingFormat.sampleRate
@@ -528,7 +554,7 @@ final class ARTAudioEngine: ObservableObject {
 
     private func startProgressTimer() {
         progressTimer?.invalidate()
-        progressTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+        progressTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.refreshPlaybackProgress()
             }
@@ -556,7 +582,9 @@ final class ARTAudioEngine: ObservableObject {
     // MARK: - Persistence & Statistics
 
     private func makePlaybackItem(from track: TrackEntity) -> PlaybackItem? {
-        guard let url = track.fileURL, FileManager.default.fileExists(atPath: url.path) else {
+        // Resolve only the URL while building a queue. Do not stat every file on the
+        // main actor; existence and open errors are checked when a track is actually played.
+        guard let url = track.fileURL else {
             return nil
         }
         return PlaybackItem(
