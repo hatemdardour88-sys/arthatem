@@ -24,7 +24,9 @@ final class AudioVisualizerAnalyzer: ObservableObject {
 
     var isEnabled: Bool = true {
         didSet {
+            callbackLock.lock()
             audioCallbackEnabled = isEnabled
+            callbackLock.unlock()
             if !isEnabled {
                 reset()
             }
@@ -38,8 +40,7 @@ final class AudioVisualizerAnalyzer: ObservableObject {
     }
 
     nonisolated func processBuffer(_ buffer: AVAudioPCMBuffer) {
-        guard audioCallbackEnabled,
-              let channelData = buffer.floatChannelData else { return }
+        guard let channelData = buffer.floatChannelData else { return }
 
         let frameLength = Int(buffer.frameLength)
         guard frameLength > 0 else { return }
@@ -47,7 +48,8 @@ final class AudioVisualizerAnalyzer: ObservableObject {
         // 70 ms limits work and UI publication to approximately 14 frames per second.
         let now = DispatchTime.now().uptimeNanoseconds
         callbackLock.lock()
-        let shouldProcess = lastCallbackNanos == 0 || now &- lastCallbackNanos >= 70_000_000
+        let enabled = audioCallbackEnabled
+        let shouldProcess = enabled && (lastCallbackNanos == 0 || now &- lastCallbackNanos >= 70_000_000)
         if shouldProcess {
             lastCallbackNanos = now
         }
