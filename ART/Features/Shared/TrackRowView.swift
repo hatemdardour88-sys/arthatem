@@ -26,7 +26,7 @@ struct TrackArtworkThumbnail: View {
             } else {
                 ZStack {
                     palette.panelSurface
-                    Image(systemName: "cassette")
+                    Image(systemName: "music.note.list")
                         .font(.system(size: size * 0.42))
                         .foregroundStyle(palette.caramelAccent)
                 }
