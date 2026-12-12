@@ -83,8 +83,6 @@ struct TrackRowView: View {
     var onDelete: (() -> Void)? = nil
 
     var body: some View {
-        let available = track.isFileAvailable
-
         HStack(spacing: 12) {
             TrackArtworkThumbnail(artworkURL: track.artworkURL, size: 46)
 
@@ -95,9 +93,6 @@ struct TrackRowView: View {
                         .foregroundStyle(isCurrent ? palette.caramelAccent : palette.primaryText)
                         .lineLimit(1)
 
-                    if !available {
-                        RetroBadge(text: "Unavailable")
-                    }
                 }
 
                 HStack(spacing: 6) {
@@ -132,22 +127,19 @@ struct TrackRowView: View {
             Rectangle()
                 .stroke(isCurrent ? palette.caramelAccent : palette.subtleDivider, lineWidth: 1)
         )
-        .opacity(available ? 1.0 : 0.65)
         .contentShape(Rectangle())
         .onTapGesture {
-            if available {
-                onPlay()
-            }
+            // Playback validates the file when requested; never synchronously stat
+            // every library item while SwiftUI is rendering rows.
+            onPlay()
         }
         .contextMenu {
-            if available {
-                Button("Play Now", systemImage: "play.fill", action: onPlay)
-                if let onPlayNext {
-                    Button("Play Next", systemImage: "text.insert", action: onPlayNext)
-                }
-                if let onAddToQueue {
-                    Button("Add to Queue", systemImage: "text.append", action: onAddToQueue)
-                }
+            Button("Play Now", systemImage: "play.fill", action: onPlay)
+            if let onPlayNext {
+                Button("Play Next", systemImage: "text.insert", action: onPlayNext)
+            }
+            if let onAddToQueue {
+                Button("Add to Queue", systemImage: "text.append", action: onAddToQueue)
             }
             Button(track.isFavorite ? "Unfavorite" : "Favorite", systemImage: track.isFavorite ? "heart.slash" : "heart", action: onToggleFavorite)
             if let onAddToPlaylist {
