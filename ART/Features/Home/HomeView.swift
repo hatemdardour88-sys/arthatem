@@ -44,9 +44,9 @@ struct HomeView: View {
                 .filter { $0.sourceKind == .importedFile || $0.sourceKind == .externalFile }
                 .prefix(8)
         )
-        cachedFavoriteTracks = Array(allTracks.filter(\\.isFavorite).prefix(8))
+        cachedFavoriteTracks = Array(allTracks.filter(\.isFavorite).prefix(8))
 
-        let favoriteGenres = Set(allTracks.filter(\\.isFavorite).map(\\.genre))
+        let favoriteGenres = Set(allTracks.filter(\.isFavorite).map(\.genre))
         cachedRecommendedTracks = Array(
             allTracks
                 .sorted { lhs, rhs in
