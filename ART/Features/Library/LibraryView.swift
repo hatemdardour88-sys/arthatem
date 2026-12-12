@@ -81,12 +81,12 @@ struct LibraryView: View {
         cachedRecentTracks = tracks
             .filter { $0.lastPlayedAt != nil }
             .sorted { ($0.lastPlayedAt ?? .distantPast) > ($1.lastPlayedAt ?? .distantPast) }
-        cachedFavoriteTracks = tracks.filter(\\.isFavorite)
+        cachedFavoriteTracks = tracks.filter(\.isFavorite)
 
-        let albums = Dictionary(grouping: tracks, by: \\.album)
+        let albums = Dictionary(grouping: tracks, by: \.album)
         cachedAlbumGroups = albums.keys.sorted().map { ($0, albums[$0] ?? []) }
 
-        let artists = Dictionary(grouping: tracks, by: \\.artist)
+        let artists = Dictionary(grouping: tracks, by: \.artist)
         cachedArtistGroups = artists.keys.sorted().map { ($0, artists[$0] ?? []) }
     }
 
@@ -328,7 +328,7 @@ struct LibraryView: View {
             onPlay: { audioEngine.playTrack(track, in: contextList) },
             onToggleFavorite: {
                 LibraryRepository(modelContext: modelContext).toggleFavorite(track: track)
-                cachedFavoriteTracks = tracks.filter(\\.isFavorite)
+                cachedFavoriteTracks = tracks.filter(\.isFavorite)
             },
             onPlayNext: { audioEngine.enqueueNext(track) },
             onAddToQueue: { audioEngine.appendToQueue(track) },
