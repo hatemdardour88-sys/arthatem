@@ -3,17 +3,17 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension View {
-    func artAudioFileImporter(
+    func artAudioFolderImporter(
         isPresented: Binding<Bool>,
-        onImported: @escaping ([URL]) -> Void
+        onImported: @escaping (URL) -> Void
     ) -> some View {
         self.fileImporter(
             isPresented: isPresented,
-            allowedContentTypes: [.audio, .mp3, .mpeg4Audio, .wav, .aiff],
-            allowsMultipleSelection: true
+            allowedContentTypes: [.folder],
+            allowsMultipleSelection: false
         ) { result in
-            if case .success(let urls) = result {
-                onImported(urls)
+            if case .success(let urls) = result, let folderURL = urls.first {
+                onImported(folderURL)
             }
         }
     }
@@ -63,7 +63,7 @@ struct AddToPlaylistSheet: View {
                                             dismiss()
                                         } label: {
                                             HStack {
-                                                Image(systemName: "cassette")
+                                                Image(systemName: "music.note.list")
                                                     .foregroundStyle(palette.caramelAccent)
                                                 VStack(alignment: .leading, spacing: 2) {
                                                     Text(playlist.name)
