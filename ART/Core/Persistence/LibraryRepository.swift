@@ -53,7 +53,7 @@ final class LibraryRepository {
 
         // File Provider enumeration can block while it queries iCloud or another
         // provider. Keep that work off the main actor so Library remains responsive.
-        let candidates = try await Task.detached(priority: .utility) { () throws -> [FolderAudioCandidate] in
+        var candidates = try await Task.detached(priority: .utility) { () throws -> [FolderAudioCandidate] in
             let resourceKeys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
             var candidates: [FolderAudioCandidate] = []
             var enumerationFailed = false
