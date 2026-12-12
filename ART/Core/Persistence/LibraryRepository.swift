@@ -1,6 +1,13 @@
 import Foundation
 import SwiftData
 
+private struct FolderAudioCandidate: Sendable {
+    let url: URL
+    let relativePath: String
+    let fileFormat: String
+    let fileSize: Int64
+}
+
 @MainActor
 final class LibraryRepository {
     let modelContext: ModelContext
@@ -43,61 +50,65 @@ final class LibraryRepository {
         let supportedExtensions: Set<String> = [
             "mp3", "m4a", "wav", "aiff", "aif", "aac", "caf", "flac"
         ]
-        let resourceKeys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
-        var candidates: [(url: URL, relativePath: String, fileFormat: String, fileSize: Int64)] = []
-        var enumerationFailed = false
-        var coordinationError: NSError?
 
-        // Coordinate directory enumeration because Files may expose the folder through
-        // an iCloud or third-party File Provider rather than a plain local path.
-        let coordinator = NSFileCoordinator(filePresenter: nil)
-        coordinator.coordinate(
-            readingItemAt: folderURL,
-            options: [.withoutChanges],
-            error: &coordinationError
-        ) { coordinatedFolderURL in
-            guard let enumerator = FileManager.default.enumerator(
-                at: coordinatedFolderURL,
-                includingPropertiesForKeys: Array(resourceKeys),
-                options: [.skipsHiddenFiles, .skipsPackageDescendants]
-            ) else {
-                enumerationFailed = true
-                return
+        // File Provider enumeration can block while it queries iCloud or another
+        // provider. Keep that work off the main actor so Library remains responsive.
+        let candidates = try await Task.detached(priority: .utility) { () throws -> [FolderAudioCandidate] in
+            let resourceKeys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
+            var candidates: [FolderAudioCandidate] = []
+            var enumerationFailed = false
+            var coordinationError: NSError?
+
+            let coordinator = NSFileCoordinator(filePresenter: nil)
+            coordinator.coordinate(
+                readingItemAt: folderURL,
+                options: [.withoutChanges],
+                error: &coordinationError
+            ) { coordinatedFolderURL in
+                guard let enumerator = FileManager.default.enumerator(
+                    at: coordinatedFolderURL,
+                    includingPropertiesForKeys: Array(resourceKeys),
+                    options: [.skipsHiddenFiles, .skipsPackageDescendants]
+                ) else {
+                    enumerationFailed = true
+                    return
+                }
+
+                let rootPath = coordinatedFolderURL.standardizedFileURL.path
+                let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+                for case let fileURL as URL in enumerator {
+                    let fileFormat = fileURL.pathExtension.lowercased()
+                    guard supportedExtensions.contains(fileFormat),
+                          let values = try? fileURL.resourceValues(forKeys: resourceKeys),
+                          values.isRegularFile == true
+                    else { continue }
+
+                    let standardizedPath = fileURL.standardizedFileURL.path
+                    guard standardizedPath.hasPrefix(rootPrefix) else { continue }
+                    let relativePath = String(standardizedPath.dropFirst(rootPrefix.count))
+                    guard !relativePath.isEmpty else { continue }
+
+                    candidates.append(FolderAudioCandidate(
+                        url: fileURL,
+                        relativePath: relativePath,
+                        fileFormat: fileFormat,
+                        fileSize: Int64(values.fileSize ?? 0)
+                    ))
+                }
             }
 
-            let rootPath = coordinatedFolderURL.standardizedFileURL.path
-            let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
-            for case let fileURL as URL in enumerator {
-                let fileFormat = fileURL.pathExtension.lowercased()
-                guard supportedExtensions.contains(fileFormat),
-                      let values = try? fileURL.resourceValues(forKeys: resourceKeys),
-                      values.isRegularFile == true
-                else { continue }
-
-                let standardizedPath = fileURL.standardizedFileURL.path
-                guard standardizedPath.hasPrefix(rootPrefix) else { continue }
-                let relativePath = String(standardizedPath.dropFirst(rootPrefix.count))
-                guard !relativePath.isEmpty else { continue }
-
-                candidates.append((
-                    fileURL,
-                    relativePath,
-                    fileFormat,
-                    Int64(values.fileSize ?? 0)
-                ))
+            if let coordinationError {
+                throw coordinationError
             }
-        }
-
-        if let coordinationError {
-            throw coordinationError
-        }
-        if enumerationFailed {
-            throw NSError(
-                domain: "ARTLibraryImport",
-                code: 3,
-                userInfo: [NSLocalizedDescriptionKey: "A.R.T. could not scan the selected folder."]
-            )
-        }
+            if enumerationFailed {
+                throw NSError(
+                    domain: "ARTLibraryImport",
+                    code: 3,
+                    userInfo: [NSLocalizedDescriptionKey: "A.R.T. could not scan the selected folder."]
+                )
+            }
+            return candidates
+        }.value
 
         guard !candidates.isEmpty else {
             throw NSError(
@@ -120,7 +131,8 @@ final class LibraryRepository {
         for batchStart in stride(from: 0, to: candidates.count, by: batchSize) {
             let batchEnd = min(batchStart + batchSize, candidates.count)
             let indices = Array(batchStart..<batchEnd)
-            let metadataResults = await withTaskGroup(of: (Int, AudioMetadata).self) { group in
+            let storage = self.storage
+            let metadataResults = await withTaskGroup(of: (Int, AudioMetadata, String?).self) { group in
                 for index in indices {
                     let candidate = candidates[index]
                     group.addTask(priority: .utility) {
@@ -128,27 +140,28 @@ final class LibraryRepository {
                             from: candidate.url,
                             fallbackTitle: candidate.url.deletingPathExtension().lastPathComponent
                         )
-                        return (index, metadata)
+                        let artworkPath: String?
+                        if let artworkData = metadata.artworkData {
+                            artworkPath = try? storage.saveArtworkData(
+                                artworkData,
+                                fileNamePrefix: "folder"
+                            )
+                        } else {
+                            artworkPath = nil
+                        }
+                        return (index, metadata, artworkPath)
                     }
                 }
 
-                var results: [(Int, AudioMetadata)] = []
+                var results: [(Int, AudioMetadata, String?)] = []
                 for await result in group {
                     results.append(result)
                 }
                 return results.sorted { $0.0 < $1.0 }
             }
 
-            for (index, metadata) in metadataResults {
+            for (index, metadata, artworkRelativePath) in metadataResults {
                 let candidate = candidates[index]
-                var artworkRelativePath: String?
-                if let artworkData = metadata.artworkData {
-                    artworkRelativePath = try? storage.saveArtworkData(
-                        artworkData,
-                        fileNamePrefix: "folder"
-                    )
-                }
-
                 let track = TrackEntity(
                     title: metadata.title,
                     artist: metadata.artist,
