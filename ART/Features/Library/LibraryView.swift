@@ -33,6 +33,16 @@ struct LibraryView: View {
     @State private var isImportingFolder = false
     @State private var visibleTrackLimit = 80
 
+    // Derived library collections are rebuilt only when the underlying library changes,
+    // not for every playback-time or visualizer publication.
+    @State private var cachedTracks: [TrackEntity] = []
+    @State private var cachedDownloadedTracks: [TrackEntity] = []
+    @State private var cachedImportedTracks: [TrackEntity] = []
+    @State private var cachedRecentTracks: [TrackEntity] = []
+    @State private var cachedFavoriteTracks: [TrackEntity] = []
+    @State private var cachedAlbumGroups: [(name: String, tracks: [TrackEntity])] = []
+    @State private var cachedArtistGroups: [(name: String, tracks: [TrackEntity])] = []
+
     private var visibleDisplayedTracks: [TrackEntity] {
         Array(displayedTracks.prefix(visibleTrackLimit))
     }
@@ -40,30 +50,50 @@ struct LibraryView: View {
     private var displayedTracks: [TrackEntity] {
         switch selectedSegment {
         case .allSongs:
-            return tracks
+            return cachedTracks
         case .downloaded:
-            return tracks.filter { $0.sourceKind == .downloadedAudio }
+            return cachedDownloadedTracks
         case .imported:
-            return tracks.filter { $0.sourceKind == .importedFile || $0.sourceKind == .externalFile }
+            return cachedImportedTracks
         case .recentlyPlayed:
-            return tracks
-                .filter { $0.lastPlayedAt != nil }
-                .sorted { ($0.lastPlayedAt ?? .distantPast) > ($1.lastPlayedAt ?? .distantPast) }
+            return cachedRecentTracks
         case .favorites:
-            return tracks.filter(\.isFavorite)
+            return cachedFavoriteTracks
         case .albums, .artists, .radioFavorites:
             return []
         }
     }
 
     private var groupedAlbums: [(name: String, tracks: [TrackEntity])] {
-        let grouped = Dictionary(grouping: tracks, by: \.album)
-        return grouped.keys.sorted().map { ($0, grouped[$0] ?? []) }
+        cachedAlbumGroups
     }
 
     private var groupedArtists: [(name: String, tracks: [TrackEntity])] {
-        let grouped = Dictionary(grouping: tracks, by: \.artist)
-        return grouped.keys.sorted().map { ($0, grouped[$0] ?? []) }
+        cachedArtistGroups
+    }
+
+    private func rebuildLibraryCaches() {
+        cachedTracks = tracks
+        cachedDownloadedTracks = tracks.filter { $0.sourceKind == .downloadedAudio }
+        cachedImportedTracks = tracks.filter {
+            $0.sourceKind == .importedFile || $0.sourceKind == .externalFile
+        }
+        cachedRecentTracks = tracks
+            .filter { $0.lastPlayedAt != nil }
+            .sorted { ($0.lastPlayedAt ?? .distantPast) > ($1.lastPlayedAt ?? .distantPast) }
+        cachedFavoriteTracks = tracks.filter(\\.isFavorite)
+
+        let albums = Dictionary(grouping: tracks, by: \\.album)
+        cachedAlbumGroups = albums.keys.sorted().map { ($0, albums[$0] ?? []) }
+
+        let artists = Dictionary(grouping: tracks, by: \\.artist)
+        cachedArtistGroups = artists.keys.sorted().map { ($0, artists[$0] ?? []) }
+    }
+
+    private func rebuildRecentTrackCache() {
+        cachedRecentTracks = tracks
+            .filter { $0.lastPlayedAt != nil }
+            .sorted { ($0.lastPlayedAt ?? .distantPast) > ($1.lastPlayedAt ?? .distantPast) }
     }
 
     private var favoriteStations: [RadioStationEntity] {
@@ -216,6 +246,16 @@ struct LibraryView: View {
                     }
                 }
             }
+            .onAppear {
+                rebuildLibraryCaches()
+            }
+            .onChange(of: tracks.count) { _, _ in
+                rebuildLibraryCaches()
+                visibleTrackLimit = 80
+            }
+            .onChange(of: audioEngine.currentItem?.id) { _, _ in
+                rebuildRecentTrackCache()
+            }
             .onChange(of: selectedSegment) { _, _ in
                 visibleTrackLimit = 80
             }
@@ -286,7 +326,10 @@ struct LibraryView: View {
             track: track,
             isCurrent: audioEngine.currentItem?.id == track.id,
             onPlay: { audioEngine.playTrack(track, in: contextList) },
-            onToggleFavorite: { LibraryRepository(modelContext: modelContext).toggleFavorite(track: track) },
+            onToggleFavorite: {
+                LibraryRepository(modelContext: modelContext).toggleFavorite(track: track)
+                cachedFavoriteTracks = tracks.filter(\\.isFavorite)
+            },
             onPlayNext: { audioEngine.enqueueNext(track) },
             onAddToQueue: { audioEngine.appendToQueue(track) },
             onAddToPlaylist: { playlistTargetTrack = track },
