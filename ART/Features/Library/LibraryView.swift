@@ -28,7 +28,7 @@ struct LibraryView: View {
     @State private var showDownloadsSheet = false
     @State private var showRadioSheet = false
     @State private var playlistTargetTrack: TrackEntity?
-    @State private var importError: String?
+    @State private var importError: String?\n    @State private var importSummary: String?\n    @State private var isImportingFolder = false
     @State private var visibleTrackLimit = 80
 
     private var visibleDisplayedTracks: [TrackEntity] {
@@ -42,7 +42,7 @@ struct LibraryView: View {
         case .downloaded:
             return tracks.filter { $0.sourceKind == .downloadedAudio }
         case .imported:
-            return tracks.filter { $0.sourceKind == .importedFile }
+            return tracks.filter { $0.sourceKind == .importedFile || $0.sourceKind == .externalFile }
         case .recentlyPlayed:
             return tracks
                 .filter { $0.lastPlayedAt != nil }
@@ -90,11 +90,26 @@ struct LibraryView: View {
                     }
                     .padding(.top, 8)
 
+                    if isImportingFolder {
+                        ProgressView("Indexing music folder…")
+                            .font(ARTFonts.body(12))
+                            .padding(.horizontal)
+                    }
+
                     if let importError {
-                        RetroWindowPanel(title: "Import Error") {
+                        RetroWindowPanel(title: "Folder Access Error") {
                             Text(importError)
                                 .font(ARTFonts.mono(11))
                                 .foregroundStyle(palette.errorTerracotta)
+                        }
+                        .padding(.horizontal)
+                    }
+
+                    if let importSummary {
+                        RetroWindowPanel(title: "Library Updated") {
+                            Text(importSummary)
+                                .font(ARTFonts.mono(11))
+                                .foregroundStyle(palette.secondaryText)
                         }
                         .padding(.horizontal)
                     }
@@ -214,18 +229,27 @@ struct LibraryView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
+                        importError = nil
+                        importSummary = nil
                         showImporter = true
                     } label: {
-                        Label("Import", systemImage: "folder.badge.plus")
+                        Label("Music Folder", systemImage: "folder.badge.plus")
                     }
+                    .disabled(isImportingFolder)
                 }
             }
-            .artAudioFileImporter(isPresented: $showImporter) { urls in
+            .artAudioFolderImporter(isPresented: $showImporter) { folderURL in
                 Task {
+                    isImportingFolder = true
+                    importError = nil
+                    importSummary = nil
+                    defer { isImportingFolder = false }
                     do {
-                        importError = nil
                         let repo = LibraryRepository(modelContext: modelContext)
-                        _ = try await repo.importAudioFiles(urls: urls)
+                        let imported = try await repo.importAudioFolder(at: folderURL)
+                        importSummary = imported.isEmpty
+                            ? "This folder is already indexed. Your original files remain untouched."
+                            : "\(imported.count) tracks indexed. Audio remains in its original folder."
                     } catch {
                         importError = error.localizedDescription
                     }
@@ -247,8 +271,8 @@ struct LibraryView: View {
         RetroEmptyStateView(
             systemImage: "music.note.house",
             title: "No Audio Tracks",
-            message: "Use the Import button to pick MP3, M4A, WAV, or FLAC files from the iOS Files app.",
-            buttonTitle: "Import from Files"
+            message: "Choose a music folder in Files. A.R.T. indexes supported audio files without copying them into app storage.",
+            buttonTitle: "Choose Music Folder"
         ) {
             showImporter = true
         }
