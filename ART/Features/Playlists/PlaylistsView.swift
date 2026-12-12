@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftData
 import SwiftUI
 
@@ -22,7 +23,7 @@ struct PlaylistsView: View {
                     VStack(spacing: 14) {
                         if playlists.isEmpty {
                             RetroEmptyStateView(
-                                systemImage: "cassette",
+                                systemImage: "music.note.list",
                                 title: "No Cassettes Yet",
                                 message: "Create unlimited local playlists, design custom retro cassette artwork, and listen completely offline.",
                                 buttonTitle: "Create Playlist"
@@ -107,14 +108,9 @@ struct PlaylistCardView: View {
     var body: some View {
         RetroWindowPanel(title: "TAPE", badge: "\(playlist.orderedTracks.count)", padding: 10) {
             VStack(alignment: .leading, spacing: 8) {
-                if let coverURL = playlist.coverImageURL,
-                   let data = try? Data(contentsOf: coverURL),
-                   let image = UIImage(data: data) {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFill()
+                if let coverURL = playlist.coverImageURL {
+                    PlaylistCoverThumbnail(url: coverURL)
                         .frame(height: 110)
-                        .clipped()
                         .overlay(Rectangle().stroke(palette.espressoBorder, lineWidth: 1.2))
                 } else {
                     CassetteView(
@@ -135,6 +131,50 @@ struct PlaylistCardView: View {
                     .font(ARTFonts.mono(10))
                     .foregroundStyle(palette.secondaryText)
             }
+        }
+    }
+}
+
+
+private struct PlaylistCoverThumbnail: View {
+    @Environment(\.artPalette) private var palette
+    let url: URL
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                ZStack {
+                    palette.panelSurface
+                    Image(systemName: "music.note.list")
+                        .font(.system(size: 28))
+                        .foregroundStyle(palette.caramelAccent)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 110)
+        .clipped()
+        .task(id: url) {
+            image = nil
+            let loaded = await Task.detached(priority: .utility) { () -> UIImage? in
+                guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+                let options: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 480
+                ]
+                guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+                    return nil
+                }
+                return UIImage(cgImage: thumbnail)
+            }.value
+            guard !Task.isCancelled else { return }
+            image = loaded
         }
     }
 }
