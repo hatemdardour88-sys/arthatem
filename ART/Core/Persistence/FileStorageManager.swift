@@ -258,11 +258,17 @@ final class ExternalMusicFolderAccess {
 
     func registerFolder(at selectedURL: URL) throws -> UUID {
         let folderURL = selectedURL.standardizedFileURL
-        let didStartAccessing = folderURL.startAccessingSecurityScopedResource()
+        guard folderURL.startAccessingSecurityScopedResource() else {
+            throw NSError(
+                domain: "ARTFolderAccess",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "iOS did not grant access to the selected folder."]
+            )
+        }
 
         do {
             let bookmark = try folderURL.bookmarkData(
-                options: [],
+                options: .minimalBookmark,
                 includingResourceValuesForKeys: nil,
                 relativeTo: nil
             )
@@ -273,14 +279,14 @@ final class ExternalMusicFolderAccess {
             registry[folderURL.path] = folderID.uuidString
             defaults.set(registry, forKey: registryKey)
 
-            if let existing = activeFolders[folderID] {
-                if didStartAccessing { folderURL.stopAccessingSecurityScopedResource() }
+            if activeFolders[folderID] != nil {
+                folderURL.stopAccessingSecurityScopedResource()
                 return folderID
             }
-            activeFolders[folderID] = (folderURL, didStartAccessing)
+            activeFolders[folderID] = (folderURL, true)
             return folderID
         } catch {
-            if didStartAccessing { folderURL.stopAccessingSecurityScopedResource() }
+            folderURL.stopAccessingSecurityScopedResource()
             throw error
         }
     }
@@ -301,16 +307,18 @@ final class ExternalMusicFolderAccess {
                 relativeTo: nil,
                 bookmarkDataIsStale: &isStale
             )
-            let didStartAccessing = folderURL.startAccessingSecurityScopedResource()
+            guard folderURL.startAccessingSecurityScopedResource() else {
+                return nil
+            }
             if isStale,
                let refreshed = try? folderURL.bookmarkData(
-                   options: [],
+                   options: .minimalBookmark,
                    includingResourceValuesForKeys: nil,
                    relativeTo: nil
                ) {
                 defaults.set(refreshed, forKey: bookmarkKeyPrefix + folderID.uuidString)
             }
-            activeFolders[folderID] = (folderURL, didStartAccessing)
+            activeFolders[folderID] = (folderURL, true)
             return folderURL
         } catch {
             return nil
