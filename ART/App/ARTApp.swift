@@ -54,6 +54,18 @@ struct ARTApp: App {
                     downloadManager.attach(modelContext: context, repository: repo)
                     RadioCatalogService(modelContext: context).seedDefaultStationsIfNeeded()
                     await BundledSampleSeeder.seedIfFirstLaunch(modelContext: context)
+
+                    // Migrate oversized legacy artwork a small batch at background priority.
+                    // New artwork is already downsampled before it is written.
+                    let artworkOptimizationKey = "art.artwork.optimized.v1"
+                    if !UserDefaults.standard.bool(forKey: artworkOptimizationKey) {
+                        Task.detached(priority: .background) {
+                            let optimizedCount = FileStorageManager.shared.optimizeExistingArtwork(maxFiles: 80)
+                            if optimizedCount < 80 {
+                                UserDefaults.standard.set(true, forKey: artworkOptimizationKey)
+                            }
+                        }
+                    }
                     syncAppIcon()
                 }
                 .onChange(of: effectiveColorScheme) { _, _ in
