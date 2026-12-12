@@ -29,6 +29,11 @@ struct LibraryView: View {
     @State private var showRadioSheet = false
     @State private var playlistTargetTrack: TrackEntity?
     @State private var importError: String?
+    @State private var visibleTrackLimit = 80
+
+    private var visibleDisplayedTracks: [TrackEntity] {
+        Array(displayedTracks.prefix(visibleTrackLimit))
+    }
 
     private var displayedTracks: [TrackEntity] {
         switch selectedSegment {
@@ -165,16 +170,37 @@ struct LibraryView: View {
                                 if displayedTracks.isEmpty {
                                     emptyLibraryView
                                 } else {
-                                    ForEach(displayedTracks) { track in
+                                    ForEach(visibleDisplayedTracks) { track in
                                         row(for: track, contextList: displayedTracks)
                                     }
                                 }
+                            }
+
+                            if selectedSegment != .albums && selectedSegment != .artists && selectedSegment != .radioFavorites && visibleTrackLimit < displayedTracks.count {
+                                Button {
+                                    visibleTrackLimit = min(visibleTrackLimit + 80, displayedTracks.count)
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Text("Load More Tracks")
+                                        Text("(\\(visibleTrackLimit) of \\(displayedTracks.count))")
+                                            .foregroundStyle(palette.secondaryText)
+                                    }
+                                    .font(ARTFonts.mono(11, weight: .semibold))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 14)
+                                    .background(palette.panelSurface)
+                                    .overlay(Rectangle().stroke(palette.espressoBorder, lineWidth: 1))
+                                }
+                                .buttonStyle(.plain)
                             }
                         }
                         .padding(.horizontal)
                         .padding(.bottom, 84)
                     }
                 }
+            }
+            .onChange(of: selectedSegment) { _, _ in
+                visibleTrackLimit = 80
             }
             .navigationTitle("Library")
             .navigationBarTitleDisplayMode(.inline)
