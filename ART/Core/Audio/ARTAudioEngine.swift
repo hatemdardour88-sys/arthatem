@@ -528,7 +528,7 @@ final class ARTAudioEngine: ObservableObject {
 
     private func startProgressTimer() {
         progressTimer?.invalidate()
-        progressTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+        progressTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.refreshPlaybackProgress()
             }
@@ -556,7 +556,9 @@ final class ARTAudioEngine: ObservableObject {
     // MARK: - Persistence & Statistics
 
     private func makePlaybackItem(from track: TrackEntity) -> PlaybackItem? {
-        guard let url = track.fileURL, FileManager.default.fileExists(atPath: url.path) else {
+        // Resolve only the URL while building a queue. Do not stat every file on the
+        // main actor; existence and open errors are checked when a track is actually played.
+        guard let url = track.fileURL else {
             return nil
         }
         return PlaybackItem(
