@@ -18,7 +18,7 @@ final class AudioVisualizerAnalyzer: ObservableObject {
     @Published private(set) var waveformSamples: [Float] = Array(repeating: 0, count: 64)
     @Published private(set) var rmsLevel: Float = 0
 
-    nonisolated(unsafe) private let callbackLock = NSLock()
+    nonisolated private let callbackLock = NSLock()
     nonisolated(unsafe) private var lastCallbackNanos: UInt64 = 0
     nonisolated(unsafe) private var audioCallbackEnabled = true
 
