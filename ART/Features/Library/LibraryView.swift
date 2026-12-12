@@ -182,7 +182,7 @@ struct LibraryView: View {
                                 } label: {
                                     HStack(spacing: 8) {
                                         Text("Load More Tracks")
-                                        Text("(\\(visibleTrackLimit) of \\(displayedTracks.count))")
+                                        Text("(\(visibleTrackLimit) of \(displayedTracks.count))")
                                             .foregroundStyle(palette.secondaryText)
                                     }
                                     .font(ARTFonts.mono(11, weight: .semibold))
